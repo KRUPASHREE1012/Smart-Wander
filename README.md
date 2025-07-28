@@ -43,7 +43,7 @@ Smart Wander is a personalized travel planning assistant built with Streamlit. I
 ### 🧳 Generated Itinerary
 ![Itinerary Result](frontend_images/itinerary_result.png)
 
-> _Place all four images in the `frontend_images/` folder_
+
 
 ---
 
