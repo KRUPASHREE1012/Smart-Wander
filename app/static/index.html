@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI PR Review System</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <main class="layout">
+    <section class="hero">
+      <p class="eyebrow">AI PR Review Pipeline</p>
+      <h1>Human-gated multi-agent pull request review</h1>
+      <p class="lede">Track ingestion, policy checks, review findings, approval gates, and final verdicts from one dashboard.</p>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Create Demo PR</h2>
+        <button id="seed-button" type="button">Run Sample PR</button>
+      </div>
+      <pre id="seed-status">Idle</pre>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Pipeline States</h2>
+        <button id="refresh-button" type="button">Refresh</button>
+      </div>
+      <div id="cards" class="cards"></div>
+    </section>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>

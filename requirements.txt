@@ -1,0 +1,10 @@
+streamlit
+cohere
+pymongo
+requests
+reportlab
+gtts
+translate
+bcrypt
+folium
+streamlit-folium

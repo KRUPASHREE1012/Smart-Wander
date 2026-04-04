@@ -1,0 +1,49 @@
+name: Multi-Agent PR Review Orchestrator
+
+on:
+  pull_request:
+    types:
+      - opened
+      - synchronize
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  pr-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r pr_review_orchestrator/requirements.txt
+
+      - name: Run PR review orchestrator
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_API_URL: https://api.github.com
+          REVIEW_DB_PATH: pr_review_orchestrator/review.db
+          APPROVAL_POLL_INTERVAL: "3"
+          APPROVAL_TIMEOUT_SECONDS: "600"
+          EARLY_POLICY_MAX_CHANGES: "800"
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
+        run: python pr_review_orchestrator/main.py
+
+      - name: Upload review database artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: review-db-${{ github.event.pull_request.number }}
+          path: pr_review_orchestrator/review.db
+          if-no-files-found: ignore
