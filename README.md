@@ -2,6 +2,8 @@
 
 Production-ready GitHub Actions project that reviews real pull requests, pauses for human approval at step 3 and step 8, persists agent outputs in SQLite, and posts review comments directly into the GitHub PR UI.
 
+<!-- Test change for PR workflow -->
+
 ## Folder Structure
 
 ```text
