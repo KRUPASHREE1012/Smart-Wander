@@ -1,115 +1,70 @@
-from __future__ import annotations
+"""State persistence via GitHub PR labels."""
 
-import json
-import sqlite3
-from contextlib import contextmanager
-from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any, Iterator
+from github_client import get_repo
+
+LABEL_PREFIX = "pr-review:"
+
+LABEL_COLORS = {
+    "running": "0075ca",
+    "qa": "e4e669",
+    "rejected": "d93f0b",
+}
 
 
-def utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+def _ensure_label_exists(repo, name, color="ededed"):
+    try:
+        repo.get_label(name)
+    except Exception:
+        repo.create_label(name, color)
 
 
-class ReviewDatabase:
-    def __init__(self, db_path: str = "pr_review_orchestrator/review.db") -> None:
-        self.db_path = Path(db_path)
-        if self.db_path.parent != Path("."):
-            self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.initialize()
+def _get_review_labels(pr):
+    return [label.name for label in pr.get_labels() if label.name.startswith(LABEL_PREFIX)]
 
-    @contextmanager
-    def connect(self) -> Iterator[sqlite3.Connection]:
-        connection = sqlite3.connect(self.db_path)
-        try:
-            yield connection
-            connection.commit()
-        finally:
-            connection.close()
 
-    def initialize(self) -> None:
-        with self.connect() as connection:
-            cursor = connection.cursor()
-            cursor.execute(
-                """
-                CREATE TABLE IF NOT EXISTS agent_outputs(
-                    id INTEGER PRIMARY KEY,
-                    pr_id TEXT,
-                    agent_name TEXT,
-                    output TEXT,
-                    timestamp TEXT
-                )
-                """
-            )
-            cursor.execute(
-                """
-                CREATE TABLE IF NOT EXISTS approvals(
-                    id INTEGER PRIMARY KEY,
-                    pr_id TEXT,
-                    step INTEGER,
-                    decision TEXT,
-                    reviewer TEXT,
-                    timestamp TEXT
-                )
-                """
-            )
-            cursor.execute(
-                """
-                CREATE TABLE IF NOT EXISTS halted(
-                    pr_id TEXT,
-                    reason TEXT,
-                    timestamp TEXT
-                )
-                """
-            )
-
-    def save_agent_output(self, pr_id: str, agent_name: str, output: Any) -> None:
-        payload = output if isinstance(output, str) else json.dumps(output, ensure_ascii=True, indent=2)
-        with self.connect() as connection:
-            connection.execute(
-                """
-                INSERT INTO agent_outputs(pr_id, agent_name, output, timestamp)
-                VALUES (?, ?, ?, ?)
-                """,
-                (pr_id, agent_name, payload, utc_now_iso()),
-            )
-
-    def save_approval(self, pr_id: str, step: int, decision: str, reviewer: str) -> None:
-        with self.connect() as connection:
-            connection.execute(
-                """
-                INSERT INTO approvals(pr_id, step, decision, reviewer, timestamp)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (pr_id, step, decision, reviewer, utc_now_iso()),
-            )
-
-    def save_halt(self, pr_id: str, reason: str) -> None:
-        with self.connect() as connection:
-            connection.execute(
-                """
-                INSERT INTO halted(pr_id, reason, timestamp)
-                VALUES (?, ?, ?)
-                """,
-                (pr_id, reason, utc_now_iso()),
-            )
-
-    def load_agent_outputs(self, pr_id: str) -> dict[str, Any]:
-        outputs: dict[str, Any] = {}
-        with self.connect() as connection:
-            rows = connection.execute(
-                """
-                SELECT agent_name, output
-                FROM agent_outputs
-                WHERE pr_id = ?
-                ORDER BY id ASC
-                """,
-                (pr_id,),
-            ).fetchall()
-        for agent_name, raw_output in rows:
+def _remove_labels_with_prefix(pr, prefix):
+    for name in _get_review_labels(pr):
+        if name.startswith(prefix):
             try:
-                outputs[agent_name] = json.loads(raw_output)
-            except json.JSONDecodeError:
-                outputs[agent_name] = raw_output
-        return outputs
+                pr.remove_from_labels(name)
+            except Exception:
+                pass
+
+
+def init_db():
+    """Compatibility no-op; labels are created on demand."""
+
+
+def get_state(pr):
+    labels = _get_review_labels(pr)
+
+    last_step = 0
+    status = "running"
+
+    for name in labels:
+        key = name[len(LABEL_PREFIX) :]
+        if key.startswith("step="):
+            try:
+                last_step = int(key.split("=", 1)[1])
+            except ValueError:
+                pass
+        elif key.startswith("status="):
+            status = key.split("=", 1)[1]
+
+    return last_step, status
+
+
+def update_state(pr, step, status="running"):
+    repo = get_repo()
+
+    _remove_labels_with_prefix(pr, LABEL_PREFIX + "step=")
+    _remove_labels_with_prefix(pr, LABEL_PREFIX + "status=")
+
+    step_label = f"{LABEL_PREFIX}step={step}"
+    status_label = f"{LABEL_PREFIX}status={status}"
+    color = LABEL_COLORS.get(status, "ededed")
+
+    _ensure_label_exists(repo, step_label, "0075ca")
+    _ensure_label_exists(repo, status_label, color)
+
+    pr.add_to_labels(step_label, status_label)

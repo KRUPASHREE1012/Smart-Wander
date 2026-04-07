@@ -1,29 +1,17 @@
-from __future__ import annotations
-
-from db import ReviewDatabase
+from llm_client import call_llm
 
 
-def run_summarizer_agent(db: ReviewDatabase, pr_id: str, ingestion_output: dict) -> dict:
-    files = ingestion_output.get("files", [])
-    file_names = [item["filename"] for item in files[:5]]
-    changed_files = int(ingestion_output.get("changed_files", len(files)))
-    additions = int(ingestion_output.get("additions", 0))
-    deletions = int(ingestion_output.get("deletions", 0))
+def run(diff):
+    if not diff or not diff.strip():
+        return "No code changes to summarize."
 
-    if file_names:
-        sample_files = ", ".join(file_names)
-    else:
-        sample_files = "no text patches were returned by GitHub"
+    prompt = f"""Summarize this PR diff in 2 lines max:
+Line 1: What changed (start with a verb, e.g. "Replaces X with Y")
+Line 2: Impact in one short phrase (e.g. "Affects auth middleware")
 
-    overview = (
-        f"This PR updates {changed_files} file(s) with {additions} addition(s) and {deletions} deletion(s). "
-        f"Primary touch points include {sample_files}."
-    )
+No fluff. No headers.
 
-    output = {
-        "overview": overview,
-        "key_changes": file_names,
-    }
-    db.save_agent_output(pr_id=pr_id, agent_name="summarizer", output=output)
-    print("[summarizer] Generated PR overview")
-    return output
+DIFF:
+{diff[:4000]}"""
+
+    return call_llm(prompt, system_prompt="You are a senior engineer. Be extremely brief.")

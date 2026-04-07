@@ -1,31 +1,42 @@
-from __future__ import annotations
-
-from db import ReviewDatabase
+from llm_client import call_llm
 
 
-def run_ask_agent(
-    db: ReviewDatabase,
-    pr_id: str,
-    ingestion_output: dict,
-    reviewer_output: dict,
-    deep_policy_output: dict,
-) -> dict:
-    questions: list[str] = []
+def run(diff):
+    prompt = f"""Generate 3 review questions for this PR.
+Format: numbered list 1. 2. 3.
+Each question: one short sentence, max 15 words.
+Ask about the riskiest or most unclear parts only.
+No preamble.
 
-    if reviewer_output.get("issue_count", 0) > 0:
-        questions.append("Can you confirm how the flagged code paths are covered by tests or manual validation?")
+DIFF:
+{diff[:3000]}"""
 
-    if any("no test files were changed" in violation.lower() for violation in deep_policy_output.get("violations", [])):
-        questions.append("What is the rollback or verification plan if this change regresses production behavior?")
-
-    questions.append(
-        f"Are there any edge cases on the `{ingestion_output.get('base_branch', 'base')}` to "
-        f"`{ingestion_output.get('head_branch', 'head')}` merge path that reviewers should validate manually?"
+    response = call_llm(
+        prompt,
+        system_prompt="You are a senior reviewer. Ask sharp, specific questions.",
     )
 
-    output = {
-        "questions": questions[:3],
-    }
-    db.save_agent_output(pr_id=pr_id, agent_name="ask", output=output)
-    print(f"[ask] Generated {len(output['questions'])} review questions")
-    return output
+    lines = [
+        line.strip()
+        for line in response.strip().splitlines()
+        if line.strip() and line.strip()[0].isdigit()
+    ]
+    return "\n".join(lines[:3]) if lines else response.strip().splitlines()[0]
+
+
+def answer(question, diff):
+    prompt = f"""A developer asked this question about their PR:
+
+Question: {question}
+
+Answer it directly and concisely in 2-3 sentences max.
+Reference specific code from the diff where relevant.
+No preamble, no sign-off.
+
+DIFF:
+{diff[:3000]}"""
+
+    return call_llm(
+        prompt,
+        system_prompt="You are a senior code reviewer answering a developer's question.",
+    )

@@ -1,43 +1,46 @@
-from __future__ import annotations
-
-import re
-
-from db import ReviewDatabase
+from llm_client import call_llm
 
 
-def run_deep_policy_agent(db: ReviewDatabase, pr_id: str, ingestion_output: dict) -> dict:
-    violations: list[str] = []
-    files = ingestion_output.get("files", [])
-    filenames = [item.get("filename", "") for item in files]
+def run(diff):
+    flags = []
 
-    for filename in filenames:
-        if re.search(r"[A-Z]", filename.split("/")[-1]) and not filename.endswith((".md", ".json", ".yaml", ".yml")):
-            violations.append(f"Naming policy warning: `{filename}` is not snake_case.")
+    checks = [
+        ("print(", "[DEBUG] print() statement detected"),
+        ("console.log", "[DEBUG] console.log statement detected"),
+        ("TODO", "[WARN] Unresolved TODO"),
+        ("FIXME", "[WARN] Unresolved FIXME"),
+        ("password", "[CRITICAL] Possible hardcoded credential"),
+        ("secret", "[CRITICAL] Possible hardcoded secret"),
+        ("token", "[WARN] Hardcoded token reference"),
+    ]
 
-    has_test_change = any(
-        name.startswith("tests/") or "/tests/" in name or name.endswith(("_test.py", "test_.py")) or "test" in name
-        for name in filenames
-    )
-    if not has_test_change:
-        violations.append("Test presence warning: no test files were changed in this PR.")
+    lowered = diff.lower()
+    for pattern, message in checks:
+        if pattern.lower() in lowered:
+            flags.append(message)
 
-    for file_info in files:
-        filename = file_info.get("filename", "unknown")
-        patch = file_info.get("patch") or ""
-        lower_patch = patch.lower()
-        if "verify=false" in lower_patch:
-            violations.append(f"Security warning in `{filename}`: TLS verification disabled.")
-        if "md5(" in lower_patch:
-            violations.append(f"Security warning in `{filename}`: MD5 usage detected.")
-        if "shell=true" in lower_patch:
-            violations.append(f"Security warning in `{filename}`: subprocess shell=True detected.")
-        if "token =" in lower_patch or "private_key =" in lower_patch:
-            violations.append(f"Security warning in `{filename}`: potential hardcoded credential detected.")
+    prompt = f"""Check this diff for policy issues. Reply with max 3 bullet points.
+Each bullet: one short phrase only (under 10 words). No sentences. No explanations.
+Topics: security, naming, missing tests, docs.
+If nothing notable, reply with exactly: No issues found.
 
-    output = {
-        "violations": violations,
-        "status": "pass" if not violations else "warn",
-    }
-    db.save_agent_output(pr_id=pr_id, agent_name="deep_policy", output=output)
-    print(f"[deep_policy] Identified {len(violations)} deeper policy warnings")
-    return output
+DIFF:
+{diff[:3000]}"""
+
+    llm_out = call_llm(prompt, system_prompt="You are a static analysis tool. Be terse.")
+    llm_lines = []
+    for line in llm_out.strip().splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped[0] in "-*":
+            llm_lines.append(stripped)
+            continue
+        if stripped[0].isdigit() and "." in stripped[:3]:
+            llm_lines.append(stripped)
+
+    llm_section = "\n".join(llm_lines[:3]) if llm_lines else llm_out.strip().splitlines()[0]
+
+    if flags:
+        return "\n".join(flags) + "\n" + llm_section
+    return llm_section

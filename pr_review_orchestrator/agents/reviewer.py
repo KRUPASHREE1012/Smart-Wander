@@ -1,72 +1,55 @@
-from __future__ import annotations
-
+import json
 import re
 
-from db import ReviewDatabase
+from llm_client import call_llm
 
 
-def run_reviewer_agent(db: ReviewDatabase, pr_id: str, ingestion_output: dict) -> dict:
-    findings: list[dict[str, str]] = []
-    request_call_pattern = re.compile(r"requests\.(get|post|put|delete|patch)\(", re.IGNORECASE)
+def run(diff):
+    prompt = f"""Review this code diff. Reply ONLY with a JSON object, no other text, no markdown fences.
 
-    for file_info in ingestion_output.get("files", []):
-        filename = file_info.get("filename", "unknown")
-        patch = file_info.get("patch") or ""
-        lower_patch = patch.lower()
+Format:
+{{
+  "HIGH":   [{{"issue": "...", "file": "...", "fix": "one-line code fix or pattern"}}],
+  "MEDIUM": [{{"issue": "...", "file": "...", "fix": "one-line code fix or pattern"}}],
+  "LOW":    [{{"issue": "...", "file": "..."}}]
+}}
 
-        if request_call_pattern.search(patch) and "timeout=" not in patch:
-            findings.append(
-                {
-                    "type": "missing parameters",
-                    "file": filename,
-                    "issue": "HTTP request call is missing a timeout parameter.",
-                }
-            )
-        if "subprocess.run(" in patch and "check=" not in patch:
-            findings.append(
-                {
-                    "type": "missing parameters",
-                    "file": filename,
-                    "issue": "subprocess.run call is missing an explicit check parameter.",
-                }
-            )
-        if "except Exception" in patch or "except:" in patch:
-            findings.append(
-                {
-                    "type": "bad pattern",
-                    "file": filename,
-                    "issue": "Broad exception handling detected.",
-                }
-            )
-        if "print(" in patch:
-            findings.append(
-                {
-                    "type": "bad pattern",
-                    "file": filename,
-                    "issue": "Debug print statement detected in code changes.",
-                }
-            )
-        if "eval(" in patch or "exec(" in patch:
-            findings.append(
-                {
-                    "type": "bad pattern",
-                    "file": filename,
-                    "issue": "Dynamic code execution pattern detected.",
-                }
-            )
-        if "password =" in lower_patch or "secret_key =" in lower_patch or "api_key =" in lower_patch:
-            findings.append(
-                {
-                    "type": "bad pattern",
-                    "file": filename,
-                    "issue": "Possible hardcoded secret detected.",
-                }
-            )
+Rules:
+- HIGH: bugs, security vulnerabilities, crashes
+- MEDIUM: missing error handling, bad patterns, logic flaws
+- LOW: naming, style, readability
+- issue: max 10 words
+- fix: a concrete code snippet or replacement pattern, max 1-2 lines
+- max 2 items per level
+- empty list [] if nothing found
 
-    output = {
-        "issues": findings,
-        "issue_count": len(findings),
+DIFF:
+{diff[:4000]}"""
+
+    response = call_llm(
+        prompt,
+        system_prompt="You are a strict code reviewer. Reply only with the JSON object.",
+    )
+
+    clean = re.sub(r"```(?:json)?|```", "", response).strip()
+
+    try:
+        parsed = json.loads(clean)
+    except Exception:
+        return {"HIGH": [], "MEDIUM": [{"issue": "Could not parse review output", "file": ""}], "LOW": []}
+
+    def clean_items(items, require_fix=True):
+        output = []
+        for item in items[:2]:
+            if isinstance(item, dict) and "issue" in item:
+                entry = {"issue": str(item["issue"]), "file": str(item.get("file", ""))}
+                if require_fix and item.get("fix"):
+                    entry["fix"] = str(item["fix"])
+                output.append(entry)
+        return output
+
+    return {
+        "HIGH": clean_items(parsed.get("HIGH", []), require_fix=True),
+        "MEDIUM": clean_items(parsed.get("MEDIUM", []), require_fix=True),
+        "LOW": clean_items(parsed.get("LOW", []), require_fix=False),
     }
-    db.save_agent_output(pr_id=pr_id, agent_name="reviewer", output=output)
-    print(f"[reviewer] Identified {len(findings)} code issues")
-    return output
